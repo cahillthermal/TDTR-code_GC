@@ -18,8 +18,8 @@ import tdtr
 
 
 def run_pipeline(
-    data_path: str = r"C:\Users\david\OneDrive\Data\psec\2026\oct1326",
-    data_filename: str = "636_top_e",
+    data_path: str = r"C:\Users\d-cahill\OneDrive\Data\psec\2026\dec0326",
+    data_filename: str = "scd",
     data_file: str = None,
     time_min_ps: float = 100.0,
     time_max_ps: float = 4000.0,
@@ -49,6 +49,10 @@ def run_pipeline(
         else:
             data_file = ""
 
+    # Check if file exists; if not, check if adding .txt finds it
+    if data_file and not os.path.exists(data_file) and os.path.exists(data_file + ".txt"):
+        data_file = data_file + ".txt"
+
     # Derive tag for output plot files based on the filename
     if data_filename:
         file_tag = os.path.splitext(os.path.basename(data_filename))[0]
@@ -59,9 +63,9 @@ def run_pipeline(
 
     # 1. Sample Setup
     # typical Example stack: Al adsorption layer (1 nm) / Al (60 nm) / Interface (1 nm) / Substrate (1 mm)
-    lambda_val = [1500.0, 150.0, 0.11, 2300.0]  # W/m-K
+    lambda_val = [1500.0, 150.0, 0.3, 1.3]  # W/m-K
     C_val = [24.2e6, 2.42e6, 0.1e6, 1.8e6]  # J/m^3-K
-    t_val = [1.0e-9, 81e-9, 1.0e-9,  1e-3]  # m
+    t_val = [1.0e-9, 86e-9, 1.0e-9,  1e-3]  # m
     eta_val = [1.0] * len(lambda_val)
 
     sample = tdtr.Sample.from_arrays(

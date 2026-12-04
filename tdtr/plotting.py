@@ -17,7 +17,7 @@ def plot_fit_result(
     title: str = "TDTR Model Fit Result",
     save_path: Optional[str] = None,
     show: bool = True,
-    ylim: Optional[Tuple[float, float]] = (10.0, 80.0),
+    ylim: Optional[Tuple[float, float]] = (10,100),
     yscale: str = "log",
 ) -> Tuple[plt.Figure, plt.Axes]:
     """
