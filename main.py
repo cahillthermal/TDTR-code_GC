@@ -32,6 +32,8 @@ def run_pipeline(
     autocorrect_phase: bool = True,
     save_plots: bool = True,
     show_plots: bool = True,
+    subsurface_layer: int = None,
+    subsurface_fraction: float = 0.0,
 ):
     start_time = time.time()
     print("==================================================")
@@ -87,7 +89,15 @@ def run_pipeline(
         A_pump=12e-3,  # 12 mW
         TCR=1e-4,
         nnodes=35,
+        subsurface_layer=subsurface_layer,
+        subsurface_fraction=subsurface_fraction,
     )
+
+    if subsurface_layer is not None and subsurface_fraction > 0.0:
+        print(f"Subsurface heat model enabled:")
+        print(f"  Target layer: {subsurface_layer} (heat enters at top interface)")
+        print(f"  Fraction of pump energy: {subsurface_fraction:.2%}")
+        print(f"  Fraction at top surface: {1.0 - subsurface_fraction:.2%}")
 
     # 3. Steady-State Heating
     dT_ss = tdtr.ss_heating(
@@ -98,6 +108,8 @@ def run_pipeline(
         r=r_spot,
         absorbance=0.12 * 0.9,
         A_tot_powermeter=(8.0 + 2 * 4.0) * 1e-3,
+        subsurface_layer=exp_params.subsurface_layer,
+        subsurface_fraction=exp_params.subsurface_fraction,
     )
     print(f"\nSteady-state temperature rise: dT_SS = {dT_ss:.2f} K")
 
@@ -142,6 +154,8 @@ def run_pipeline(
             exp_params.r_probe,
             exp_params.A_pump,
             exp_params.nnodes,
+            subsurface_layer=exp_params.subsurface_layer,
+            subsurface_fraction=exp_params.subsurface_fraction,
         )
         np.random.seed(42)
         noise = np.random.normal(0, 0.005, size=len(ratio_model_synthetic))
@@ -198,6 +212,8 @@ def run_pipeline(
             r_probe=exp_params.r_probe,
             A_pump=exp_params.A_pump,
             nnodes=exp_params.nnodes,
+            subsurface_layer=exp_params.subsurface_layer,
+            subsurface_fraction=exp_params.subsurface_fraction,
         )
         print(f"Sensitivities calculated in {time.time() - t_sens_start:.3f} s.")
         if save_plots or show_plots:
@@ -276,6 +292,8 @@ def main():
     parser.add_argument("--calc-errors", action="store_true", help="Enable errorbar / uncertainty estimation")
     parser.add_argument("--calc-corr", action="store_true", help="Enable 2D parameter correlation scan & plot")
     parser.add_argument("--phase-shift-deg", type=float, default=None, help="Manual lock-in phase shift error angle (degrees)")
+    parser.add_argument("--subsurface-layer", type=int, default=None, help="1-indexed layer whose top interface receives subsurface heat")
+    parser.add_argument("--subsurface-fraction", type=float, default=None, help="Fraction of pump pulse energy deposited at subsurface interface (0.0 to 1.0)")
     parser.add_argument("--no-autocorrect-phase", action="store_false", dest="autocorrect_phase", help="Disable automatic phase jump correction")
     parser.add_argument("--no-show-plots", action="store_false", dest="show_plots", help="Disable displaying interactive plot windows")
 
@@ -298,6 +316,10 @@ def main():
         kwargs["Xguess_list"] = args.Xguess
     if args.phase_shift_deg is not None:
         kwargs["phase_shift_deg"] = args.phase_shift_deg
+    if args.subsurface_layer is not None:
+        kwargs["subsurface_layer"] = args.subsurface_layer
+    if args.subsurface_fraction is not None:
+        kwargs["subsurface_fraction"] = args.subsurface_fraction
     if not args.show_plots:
         kwargs["show_plots"] = False
 

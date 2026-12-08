@@ -151,6 +151,134 @@ def test_fitting():
     print(f"  Optimizer fit target 150.0 W/m-K -> recovered {fitted_k1:.2f} W/m-K. Test passed.")
 
 
+def test_subsurface_heat():
+    print("Testing subsurface heat injection model and parameter recovery...")
+    lambda_val = np.array([150.0, 1.0, 140.0])
+    C_val = np.array([2.42e6, 0.1e6, 1.6e6])
+    t_val = np.array([80e-9, 1e-9, 500e-6])
+    eta_val = np.array([1.0, 1.0, 1.0])
+
+    r_spot = 10e-6
+    f = 9.3e6
+    tau_rep = 1.0 / 80e6
+    tdelay = np.logspace(-10, -9, 15)
+
+    # 1. Baseline without subsurface heat
+    _, ratio_base = tdtr.tdtr_refl(
+        tdelay=tdelay,
+        TCR=1e-4,
+        tau_rep=tau_rep,
+        f=f,
+        lambda_vec=lambda_val,
+        C_vec=C_val,
+        t_vec=t_val,
+        eta_vec=eta_val,
+        r_pump=r_spot,
+        r_probe=r_spot,
+        A_pump=12e-3,
+        nnodes=35,
+    )
+
+    # 2. Check backward compatibility with subsurface_fraction = 0.0
+    _, ratio_zero_frac = tdtr.tdtr_refl(
+        tdelay=tdelay,
+        TCR=1e-4,
+        tau_rep=tau_rep,
+        f=f,
+        lambda_vec=lambda_val,
+        C_vec=C_val,
+        t_vec=t_val,
+        eta_vec=eta_val,
+        r_pump=r_spot,
+        r_probe=r_spot,
+        A_pump=12e-3,
+        nnodes=35,
+        subsurface_layer=2,
+        subsurface_fraction=0.0,
+    )
+    assert np.allclose(ratio_base, ratio_zero_frac, atol=1e-12)
+
+    # 3. Check identity with subsurface_layer = 1 (top surface) for any fraction
+    _, ratio_layer1 = tdtr.tdtr_refl(
+        tdelay=tdelay,
+        TCR=1e-4,
+        tau_rep=tau_rep,
+        f=f,
+        lambda_vec=lambda_val,
+        C_vec=C_val,
+        t_vec=t_val,
+        eta_vec=eta_val,
+        r_pump=r_spot,
+        r_probe=r_spot,
+        A_pump=12e-3,
+        nnodes=35,
+        subsurface_layer=1,
+        subsurface_fraction=0.4,
+    )
+    assert np.allclose(ratio_base, ratio_layer1, rtol=1e-6)
+
+    # 4. Check that subsurface heat at layer 2 alters the ratio physically
+    target_f_sub = 0.35
+    _, ratio_sub = tdtr.tdtr_refl(
+        tdelay=tdelay,
+        TCR=1e-4,
+        tau_rep=tau_rep,
+        f=f,
+        lambda_vec=lambda_val,
+        C_vec=C_val,
+        t_vec=t_val,
+        eta_vec=eta_val,
+        r_pump=r_spot,
+        r_probe=r_spot,
+        A_pump=12e-3,
+        nnodes=35,
+        subsurface_layer=2,
+        subsurface_fraction=target_f_sub,
+    )
+    assert not np.allclose(ratio_base, ratio_sub)
+    assert np.all(np.isfinite(ratio_sub))
+
+    # 5. Check steady-state heating with subsurface heat
+    dT_ss = tdtr.ss_heating(
+        lambda_vec=lambda_val,
+        C_vec=C_val,
+        t_vec=t_val,
+        eta_vec=eta_val,
+        r=r_spot,
+        absorbance=0.1,
+        A_tot_powermeter=12e-3,
+        subsurface_layer=2,
+        subsurface_fraction=target_f_sub,
+    )
+    assert np.isfinite(dT_ss)
+    assert dT_ss > 0
+
+    # 6. Check optimization recovery of f_sub
+    sample = tdtr.Sample.from_arrays(lambda_val, C_val, t_val, eta_val)
+    exp_params = tdtr.ExperimentParams(
+        r_pump=r_spot,
+        r_probe=r_spot,
+        f=f,
+        tau_rep=tau_rep,
+        A_pump=12e-3,
+        nnodes=35,
+        subsurface_layer=2,
+        subsurface_fraction=0.10,  # Initial guess
+    )
+
+    fit_res = tdtr.fit_tdtr(
+        ratio_data=ratio_sub,
+        tdelay_data=tdelay,
+        sample=sample,
+        exp_params=exp_params,
+        fit_params=["f_sub"],
+        Xguess=[0.10],
+    )
+    fitted_f_sub = fit_res.params["f_sub"]
+    assert np.isclose(fitted_f_sub, target_f_sub, rtol=1e-2)
+    print(f"  Subsurface heat recovery: target {target_f_sub:.3f} -> fitted {fitted_f_sub:.3f}. Test passed.")
+
+
 if __name__ == "__main__":
     t0 = time.time()
     print("==================================================")
@@ -162,5 +290,6 @@ if __name__ == "__main__":
     test_data_processing()
     test_acoustic_peaks()
     test_fitting()
+    test_subsurface_heat()
     print(f"\nAll tests passed in {time.time() - t0:.3f} seconds!")
     print("==================================================")

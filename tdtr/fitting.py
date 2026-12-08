@@ -65,14 +65,16 @@ class UncertaintyResult:
 
 def parse_param_string(param: str) -> Tuple[str, Optional[int]]:
     """
-    Parses parameter string (e.g., 'k2', 'C1', 't3', 'r_pump') into parameter type and 0-based layer index.
+    Parses parameter string (e.g., 'k2', 'C1', 't3', 'r_pump', 'f_sub') into parameter type and 0-based layer index.
     """
-    if param in ('r_pump', 'r_probe'):
+    if param in ('r_pump', 'r_probe', 'f_sub', 'subsurface_fraction'):
         return param, None
 
     param_type = param[0]
     if param_type not in ('k', 'C', 't'):
-        raise ValueError(f"Unknown parameter type in string '{param}'. Must start with k, C, t, r_pump, or r_probe.")
+        raise ValueError(
+            f"Unknown parameter type in string '{param}'. Must start with k, C, t, r_pump, r_probe, or f_sub."
+        )
 
     layer_1indexed = int(param[1:])
     return param_type, layer_1indexed - 1
@@ -86,6 +88,8 @@ def get_param_value(param: str, sample: Sample, exp_params: ExperimentParams) ->
         return float(r_arr[0])
     elif p_type == 'r_probe':
         return float(exp_params.r_probe)
+    elif p_type in ('f_sub', 'subsurface_fraction'):
+        return float(exp_params.subsurface_fraction)
     elif p_type == 'k':
         return float(sample.layers[layer_idx].k)
     elif p_type == 'C':
@@ -111,6 +115,8 @@ def apply_params_to_sample(
     eta_vec = sample_base.eta_vec.copy()
     r_pump = exp_params_base.r_pump
     r_probe = exp_params_base.r_probe
+    subsurface_layer = exp_params_base.subsurface_layer
+    subsurface_fraction = exp_params_base.subsurface_fraction
 
     for val, name in zip(X, param_names):
         p_type, layer_idx = parse_param_string(name)
@@ -124,6 +130,8 @@ def apply_params_to_sample(
             r_pump = val
         elif p_type == 'r_probe':
             r_probe = val
+        elif p_type in ('f_sub', 'subsurface_fraction'):
+            subsurface_fraction = float(val)
 
     # Preserve anisotropy ratio eta = kx/kz as defined in sample_base
     # eta_vec is already copied from sample_base.eta_vec.copy()
@@ -143,6 +151,8 @@ def apply_params_to_sample(
         A_pump=exp_params_base.A_pump,
         TCR=exp_params_base.TCR,
         nnodes=exp_params_base.nnodes,
+        subsurface_layer=subsurface_layer,
+        subsurface_fraction=subsurface_fraction,
     )
     return updated_sample, updated_exp_params
 
@@ -197,17 +207,32 @@ def fit_tdtr(
                 exp_p.r_probe,
                 exp_p.A_pump,
                 exp_p.nnodes,
+                subsurface_layer=exp_p.subsurface_layer,
+                subsurface_fraction=exp_p.subsurface_fraction,
             )
             return ratio_model - ratio_data
 
-        bounds = (1e-6 * np.ones_like(Xguess_arr), np.inf * np.ones_like(Xguess_arr))
+        lower_bounds = []
+        upper_bounds = []
+        for p in fit_params:
+            if p in ('f_sub', 'subsurface_fraction'):
+                lower_bounds.append(0.0)
+                upper_bounds.append(1.0)
+            else:
+                lower_bounds.append(1e-6)
+                upper_bounds.append(np.inf)
+        bounds = (np.array(lower_bounds), np.array(upper_bounds))
         res = least_squares(residuals, Xguess_arr, bounds=bounds, ftol=tol, xtol=tol)
         Xsol = res.x
         Z_min = float(np.sum(res.fun**2))
     else:
         def objective(X: np.ndarray) -> float:
-            if np.any(X <= 0):
-                return 1e10
+            for val, p in zip(X, fit_params):
+                if p in ('f_sub', 'subsurface_fraction'):
+                    if val < 0.0 or val > 1.0:
+                        return 1e10
+                elif val <= 0.0:
+                    return 1e10
             samp, exp_p = apply_params_to_sample(X, fit_params, sample, exp_params)
             _, ratio_model = tdtr_refl(
                 tdelay_data,
@@ -222,6 +247,8 @@ def fit_tdtr(
                 exp_p.r_probe,
                 exp_p.A_pump,
                 exp_p.nnodes,
+                subsurface_layer=exp_p.subsurface_layer,
+                subsurface_fraction=exp_p.subsurface_fraction,
             )
             return float(np.sum((ratio_model - ratio_data) ** 2))
 
@@ -243,6 +270,8 @@ def fit_tdtr(
         fitted_exp_p.r_probe,
         fitted_exp_p.A_pump,
         fitted_exp_p.nnodes,
+        subsurface_layer=fitted_exp_p.subsurface_layer,
+        subsurface_fraction=fitted_exp_p.subsurface_fraction,
     )
 
     params_dict = {p: float(val) for p, val in zip(fit_params, Xsol)}
@@ -334,6 +363,8 @@ def compute_uncertainties(
             A_pump=exp_params.A_pump,
             TCR=exp_params.TCR,
             nnodes=exp_params.nnodes,
+            subsurface_layer=exp_params.subsurface_layer,
+            subsurface_fraction=exp_params.subsurface_fraction,
         )
         fit_p = fit_tdtr(ratio_data, tdelay_data, sample, exp_probe_pert, fit_params, Xguess=Xsol)
         r_probeErr[0, :] = np.abs(fit_p.Xsol - Xsol)
@@ -346,6 +377,8 @@ def compute_uncertainties(
             A_pump=exp_params.A_pump,
             TCR=exp_params.TCR,
             nnodes=exp_params.nnodes,
+            subsurface_layer=exp_params.subsurface_layer,
+            subsurface_fraction=exp_params.subsurface_fraction,
         )
         fit_p = fit_tdtr(ratio_data, tdelay_data, sample, exp_pump_pert, fit_params, Xguess=Xsol)
         r_pumpErr[0, :] = np.abs(fit_p.Xsol - Xsol)

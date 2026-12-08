@@ -97,6 +97,8 @@ class ExperimentParams:
         A_pump: Pump power (W). Default 12e-3.
         TCR: Temperature coefficient of reflectance (1/K). Default 1e-4.
         nnodes: Number of Gauss-Legendre quadrature nodes for integration. Default 35.
+        subsurface_layer: 1-indexed layer whose top interface receives subsurface heat (e.g. 2 for interface between layer 1 and 2). Default is None.
+        subsurface_fraction: Fraction (0.0 to 1.0) of pump energy deposited at subsurface interface. Default is 0.0.
     """
     r_pump: Union[float, np.ndarray]
     r_probe: float
@@ -105,3 +107,5 @@ class ExperimentParams:
     A_pump: float = 12e-3
     TCR: float = 1e-4
     nnodes: int = 35
+    subsurface_layer: Optional[int] = None
+    subsurface_fraction: float = 0.0

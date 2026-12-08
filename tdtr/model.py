@@ -41,6 +41,8 @@ def tdtr_temp(
     r_pump: Union[float, np.ndarray],
     r_probe: float,
     A_pump: float,
+    subsurface_layer: Optional[int] = None,
+    subsurface_fraction: float = 0.0,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Computes frequency domain thermal Green's function and Hankel integrand for periodic Gaussian beam.
@@ -55,6 +57,8 @@ def tdtr_temp(
         r_pump: Pump 1/e^2 radius (m). Scalar or 1D array of length Nt.
         r_probe: Probe 1/e^2 radius (m). Scalar.
         A_pump: Pump power (W).
+        subsurface_layer: 1-indexed layer whose top interface receives subsurface heat.
+        subsurface_fraction: Fraction (0.0 to 1.0) of pump energy deposited at subsurface interface.
 
     Returns:
         Integrand: Array of shape (Nk, Nf) or (Nk, Nf, Nt) representing the Hankel integrand.
@@ -70,6 +74,14 @@ def tdtr_temp(
     Nk = len(kvectin)
     Nf = len(freq)
     Nlayers = len(lambda_vec)
+
+    sub_idx: Optional[int] = None
+    if subsurface_layer is not None and subsurface_fraction > 0.0:
+        sub_idx = int(subsurface_layer) - 1
+        if sub_idx < 0 or sub_idx >= Nlayers:
+            raise ValueError(
+                f"subsurface_layer must be between 1 and {Nlayers}, got {subsurface_layer}"
+            )
 
     kvect = np.tile(kvectin[:, None], (1, Nf))  # Shape (Nk, Nf)
     kvect2 = kvect**2
@@ -88,9 +100,20 @@ def tdtr_temp(
     Bplus = np.zeros((Nk, Nf), dtype=complex)
     Bminus = np.ones((Nk, Nf), dtype=complex)
 
+    Bplus_sub: Optional[np.ndarray] = None
+    Bminus_sub: Optional[np.ndarray] = None
+
+    if sub_idx == Nlayers - 1:
+        Bplus_sub = Bplus.copy()
+        Bminus_sub = Bminus.copy()
+
     # Transfer matrix recursion from bottom to top
     if Nlayers > 1:
         for n in range(Nlayers - 1, 0, -1):
+            if sub_idx == n:
+                Bplus_sub = Bplus.copy()
+                Bminus_sub = Bminus.copy()
+
             q2_n = (1j * omega / alpha[n - 1])[None, :]
             unminus = np.sqrt(eta_vec[n - 1] * kterm2 + q2_n)
             gammanminus = lambda_vec[n - 1] * unminus
@@ -119,7 +142,17 @@ def tdtr_temp(
             un = unminus
             gamman = gammanminus
 
-    G = (Bplus + Bminus) / (Bminus - Bplus) / gamman
+    if sub_idx == 0:
+        Bplus_sub = Bplus.copy()
+        Bminus_sub = Bminus.copy()
+
+    G_top = (Bplus + Bminus) / (Bminus - Bplus) / gamman
+
+    if sub_idx is not None and Bplus_sub is not None and Bminus_sub is not None:
+        G_sub = (Bplus_sub + Bminus_sub) / (Bminus - Bplus) / gamman
+        G = (1.0 - subsurface_fraction) * G_top + subsurface_fraction * G_sub
+    else:
+        G = G_top
 
     # Beam profile spatial overlap Kernel
     r_pump_arr = np.atleast_1d(r_pump)
@@ -152,6 +185,8 @@ def tdtr_refl(
     r_probe: float,
     A_pump: float,
     nnodes: int = 35,
+    subsurface_layer: Optional[int] = None,
+    subsurface_fraction: float = 0.0,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Calculates the complex reflectivity signal deltaR and ratio -Re(deltaR)/Im(deltaR).
@@ -169,6 +204,8 @@ def tdtr_refl(
         r_probe: Probe spot radius (m), scalar.
         A_pump: Pump power (W).
         nnodes: Number of Gauss-Legendre integration nodes (default 35).
+        subsurface_layer: 1-indexed layer whose top interface receives subsurface heat.
+        subsurface_fraction: Fraction (0.0 to 1.0) of pump energy deposited at subsurface interface.
 
     Returns:
         deltaR: 1D complex array of shape (Ntd,) representing complex reflectance fluctuation.
@@ -192,10 +229,30 @@ def tdtr_refl(
     freq2 = (mvect / tau_rep) - f
 
     I1, _ = tdtr_temp(
-        kvect, freq1, lambda_vec, C_vec, t_vec, eta_vec, r_pump_arr, r_probe, A_pump
+        kvect,
+        freq1,
+        lambda_vec,
+        C_vec,
+        t_vec,
+        eta_vec,
+        r_pump_arr,
+        r_probe,
+        A_pump,
+        subsurface_layer=subsurface_layer,
+        subsurface_fraction=subsurface_fraction,
     )
     I2, _ = tdtr_temp(
-        kvect, freq2, lambda_vec, C_vec, t_vec, eta_vec, r_pump_arr, r_probe, A_pump
+        kvect,
+        freq2,
+        lambda_vec,
+        C_vec,
+        t_vec,
+        eta_vec,
+        r_pump_arr,
+        r_probe,
+        A_pump,
+        subsurface_layer=subsurface_layer,
+        subsurface_fraction=subsurface_fraction,
     )
 
     # Perform Gauss-Legendre integration over k
@@ -246,6 +303,8 @@ def ss_heating(
     absorbance: float,
     A_tot_powermeter: float,
     nnodes: int = 100,
+    subsurface_layer: Optional[int] = None,
+    subsurface_fraction: float = 0.0,
 ) -> float:
     """
     Calculates steady-state temperature rise dT_SS (K) for a multilayer stack under DC illumination.
@@ -259,6 +318,8 @@ def ss_heating(
         absorbance: Fraction of optical power absorbed.
         A_tot_powermeter: Total incident optical power (W).
         nnodes: Integration nodes (default 100).
+        subsurface_layer: 1-indexed layer whose top interface receives subsurface heat.
+        subsurface_fraction: Fraction (0.0 to 1.0) of pump energy deposited at subsurface interface.
 
     Returns:
         dT_SS: Maximum steady state temperature rise at beam center (K).
@@ -279,6 +340,8 @@ def ss_heating(
         r,
         r,
         A_abs,
+        subsurface_layer=subsurface_layer,
+        subsurface_fraction=subsurface_fraction,
     )
     dT_SS = float(np.real(np.sum(weights * Integrand.ravel())))
     return dT_SS
@@ -299,6 +362,8 @@ def calculate_sensitivities(
     nnodes: int = 35,
     sens_params: Optional[Dict[str, float]] = None,
     delta_fraction: float = 0.01,
+    subsurface_layer: Optional[int] = None,
+    subsurface_fraction: float = 0.0,
 ) -> Tuple[np.ndarray, Dict[str, np.ndarray]]:
     """
     Calculates logarithmic sensitivities S_X = d ln(Ratio) / d ln(X) for specified parameters.
@@ -310,13 +375,28 @@ def calculate_sensitivities(
                     to layer indices or custom targets. If None, computes sensitivities for k, C, t of all layers,
                     plus r_pump and r_probe.
         delta_fraction: Fractional perturbation size (default 0.01 -> 1%).
+        subsurface_layer: 1-indexed layer whose top interface receives subsurface heat.
+        subsurface_fraction: Fraction (0.0 to 1.0) of pump energy deposited at subsurface interface.
 
     Returns:
         ratio_baseline: Baseline ratio model curve.
         sensitivities: Dictionary mapping parameter keys to sensitivity arrays S_X(tdelay).
     """
     _, ratio_baseline = tdtr_refl(
-        tdelay, TCR, tau_rep, f, lambda_vec, C_vec, t_vec, eta_vec, r_pump, r_probe, A_pump, nnodes
+        tdelay,
+        TCR,
+        tau_rep,
+        f,
+        lambda_vec,
+        C_vec,
+        t_vec,
+        eta_vec,
+        r_pump,
+        r_probe,
+        A_pump,
+        nnodes,
+        subsurface_layer=subsurface_layer,
+        subsurface_fraction=subsurface_fraction,
     )
 
     sensitivities = {}
@@ -328,7 +408,20 @@ def calculate_sensitivities(
         lambda_temp[i] *= (1.0 + delta_fraction)
         eta_temp = eta_vec * lambda_vec / lambda_temp
         _, ratio_pert = tdtr_refl(
-            tdelay, TCR, tau_rep, f, lambda_temp, C_vec, t_vec, eta_temp, r_pump, r_probe, A_pump, nnodes
+            tdelay,
+            TCR,
+            tau_rep,
+            f,
+            lambda_temp,
+            C_vec,
+            t_vec,
+            eta_temp,
+            r_pump,
+            r_probe,
+            A_pump,
+            nnodes,
+            subsurface_layer=subsurface_layer,
+            subsurface_fraction=subsurface_fraction,
         )
         S = (np.log(ratio_pert) - np.log(ratio_baseline)) / np.log(1.0 + delta_fraction)
         sensitivities[f"k{i+1}"] = S
@@ -338,7 +431,20 @@ def calculate_sensitivities(
         C_temp = C_vec.copy()
         C_temp[i] *= (1.0 + delta_fraction)
         _, ratio_pert = tdtr_refl(
-            tdelay, TCR, tau_rep, f, lambda_vec, C_temp, t_vec, eta_vec, r_pump, r_probe, A_pump, nnodes
+            tdelay,
+            TCR,
+            tau_rep,
+            f,
+            lambda_vec,
+            C_temp,
+            t_vec,
+            eta_vec,
+            r_pump,
+            r_probe,
+            A_pump,
+            nnodes,
+            subsurface_layer=subsurface_layer,
+            subsurface_fraction=subsurface_fraction,
         )
         S = (np.log(ratio_pert) - np.log(ratio_baseline)) / np.log(1.0 + delta_fraction)
         sensitivities[f"C{i+1}"] = S
@@ -348,7 +454,20 @@ def calculate_sensitivities(
         t_temp = t_vec.copy()
         t_temp[i] *= (1.0 + delta_fraction)
         _, ratio_pert = tdtr_refl(
-            tdelay, TCR, tau_rep, f, lambda_vec, C_vec, t_temp, eta_vec, r_pump, r_probe, A_pump, nnodes
+            tdelay,
+            TCR,
+            tau_rep,
+            f,
+            lambda_vec,
+            C_vec,
+            t_temp,
+            eta_vec,
+            r_pump,
+            r_probe,
+            A_pump,
+            nnodes,
+            subsurface_layer=subsurface_layer,
+            subsurface_fraction=subsurface_fraction,
         )
         S = (np.log(ratio_pert) - np.log(ratio_baseline)) / np.log(1.0 + delta_fraction)
         sensitivities[f"t{i+1}"] = S
@@ -356,14 +475,63 @@ def calculate_sensitivities(
     # 4. Spot sizes
     r_pump_temp = r_pump * (1.0 + delta_fraction)
     _, ratio_pert = tdtr_refl(
-        tdelay, TCR, tau_rep, f, lambda_vec, C_vec, t_vec, eta_vec, r_pump_temp, r_probe, A_pump, nnodes
+        tdelay,
+        TCR,
+        tau_rep,
+        f,
+        lambda_vec,
+        C_vec,
+        t_vec,
+        eta_vec,
+        r_pump_temp,
+        r_probe,
+        A_pump,
+        nnodes,
+        subsurface_layer=subsurface_layer,
+        subsurface_fraction=subsurface_fraction,
     )
     sensitivities["r_pump"] = (np.log(ratio_pert) - np.log(ratio_baseline)) / np.log(1.0 + delta_fraction)
 
     r_probe_temp = r_probe * (1.0 + delta_fraction)
     _, ratio_pert = tdtr_refl(
-        tdelay, TCR, tau_rep, f, lambda_vec, C_vec, t_vec, eta_vec, r_pump, r_probe_temp, A_pump, nnodes
+        tdelay,
+        TCR,
+        tau_rep,
+        f,
+        lambda_vec,
+        C_vec,
+        t_vec,
+        eta_vec,
+        r_pump,
+        r_probe_temp,
+        A_pump,
+        nnodes,
+        subsurface_layer=subsurface_layer,
+        subsurface_fraction=subsurface_fraction,
     )
     sensitivities["r_probe"] = (np.log(ratio_pert) - np.log(ratio_baseline)) / np.log(1.0 + delta_fraction)
+
+    # 5. Subsurface heat fraction (if configured)
+    if subsurface_layer is not None and subsurface_fraction > 0.0:
+        f_sub_temp = min(subsurface_fraction * (1.0 + delta_fraction), 1.0)
+        actual_delta = (f_sub_temp - subsurface_fraction) / subsurface_fraction
+        if actual_delta > 0:
+            _, ratio_pert = tdtr_refl(
+                tdelay,
+                TCR,
+                tau_rep,
+                f,
+                lambda_vec,
+                C_vec,
+                t_vec,
+                eta_vec,
+                r_pump,
+                r_probe,
+                A_pump,
+                nnodes,
+                subsurface_layer=subsurface_layer,
+                subsurface_fraction=f_sub_temp,
+            )
+            sensitivities["f_sub"] = (np.log(ratio_pert) - np.log(ratio_baseline)) / np.log(1.0 + actual_delta)
 
     return ratio_baseline, sensitivities
