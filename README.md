@@ -34,6 +34,82 @@ python main.py -f "path/to/experimental_data.txt" --phase-shift-deg 0.5 --fit-pa
 
 # Enable optional sensitivity, errorbar, and correlation scan calculations
 python main.py -f "path/to/data.txt" --calc-sens --calc-errors --calc-corr
+
+# Model subsurface heat absorption (e.g. 25% pump power absorbed at top interface of Layer 2)
+python main.py -f "path/to/data.txt" --subsurface-layer 2 --subsurface-fraction 0.25
+
+# Fit subsurface heat fraction 'f_sub' alongside thermal conductivity
+python main.py -f "path/to/data.txt" --subsurface-layer 2 --fit-params k2 f_sub --Xguess 140.0 0.20
+```
+
+---
+
+## Subsurface Heat Modeling
+
+In standard TDTR, 100% of the pump pulse energy is absorbed at the sample's top surface ($z = 0$). For samples with semitransparent top layers (e.g., ultrathin metal transducers, 2D materials, oxides, or dielectric overlayers), a fraction $f_{\text{sub}}$ of the pump pulse energy penetrates and is absorbed at an internal layer interface.
+
+### Physical Model & Superposition
+
+- **Subsurface Injection Location**: The user specifies `subsurface_layer` (1-indexed). Heat enters at the **top interface** of that layer (for example, `subsurface_layer=2` deposits heat at the interface between Layer 1 and Layer 2).
+- **Surface Temperature Sensing**: The probe beam measures thermoreflectance at the top surface ($z = 0$).
+- **Thermal Superposition**: By the linearity of heat diffusion, the surface temperature response $\Delta T_{\text{surf}}(t)$ is the exact superposition of the two components:
+  $$\Delta T_{\text{surf}}(t) = (1 - f_{\text{sub}}) \cdot \Delta T_{\text{surf, top}}(t) + f_{\text{sub}} \cdot \Delta T_{\text{surf, sub}}(t)$$
+  $$\Delta R_{\text{total}}(\tau) = (1 - f_{\text{sub}}) \cdot \Delta R_{\text{top}}(\tau) + f_{\text{sub}} \cdot \Delta R_{\text{sub}}(\tau)$$
+  $$\text{Ratio}(\tau) = -\frac{\text{Re}[\Delta R_{\text{total}}(\tau)]}{\text{Im}[\Delta R_{\text{total}}(\tau)]}$$
+- **Green's Function**: Subsurface heat propagation is calculated via transfer matrix recursion, matching the parallel thermal impedance formulation $Z_{\text{parallel}} / D$ from bidirectional TDTR models ([`bifdv5_corrected.py`](C:/Users/david/software%20projects/bidirectional-TDTR/bifdv5_corrected.py:63)).
+
+### Python Example: Subsurface Heat Simulation & Fitting
+
+```python
+import tdtr
+
+# Define multilayer sample
+sample = tdtr.Sample.from_arrays(
+    lambda_array=[150.0, 1.0, 140.0],
+    C_array=[2.42e6, 0.1e6, 1.6e6],
+    t_array=[80e-9, 1e-9, 500e-6],
+    eta_array=[1.0, 1.0, 1.0]
+)
+
+# Configure setup with 30% pump energy entering at the top interface of Layer 2
+exp_params = tdtr.ExperimentParams(
+    r_pump=10e-6,
+    r_probe=10e-6,
+    f=9.3e6,
+    tau_rep=1.0 / 80e6,
+    A_pump=12e-3,
+    subsurface_layer=2,       # Layer 2 top interface (between Layer 1 and Layer 2)
+    subsurface_fraction=0.30  # 30% energy subsurface, 70% at top surface
+)
+
+# 1. Forward model calculation
+tdelay = np.logspace(-10, -9, 50)
+deltaR, ratio = tdtr.tdtr_refl(
+    tdelay=tdelay,
+    TCR=exp_params.TCR,
+    tau_rep=exp_params.tau_rep,
+    f=exp_params.f,
+    lambda_vec=sample.lambda_vec,
+    C_vec=sample.C_vec,
+    t_vec=sample.t_vec,
+    eta_vec=sample.eta_vec,
+    r_pump=exp_params.r_pump,
+    r_probe=exp_params.r_probe,
+    A_pump=exp_params.A_pump,
+    subsurface_layer=exp_params.subsurface_layer,
+    subsurface_fraction=exp_params.subsurface_fraction,
+)
+
+# 2. Fit subsurface fraction 'f_sub' from experimental ratio data
+fit_result = tdtr.fit_tdtr(
+    ratio_data=ratio,
+    tdelay_data=tdelay,
+    sample=sample,
+    exp_params=exp_params,
+    fit_params=['f_sub'],     # 'f_sub' is automatically bounded in [0.0, 1.0]
+    Xguess=[0.10]
+)
+print("Fitted subsurface fraction:", fit_result.params['f_sub'])
 ```
 
 ---
