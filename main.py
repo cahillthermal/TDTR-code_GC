@@ -18,14 +18,15 @@ import tdtr
 
 
 def run_pipeline(
-    data_path: str = r"C:\Users\d-cahill\OneDrive\Data\psec\2026\dec0326",
+    data_path: str = r"C:\Users\david\OneDrive\Data\psec\2026\dec0326",
+
     data_filename: str = "scd",
     data_file: str = None,
     time_min_ps: float = 100.0,
     time_max_ps: float = 4000.0,
     fit_params_list: list = ('k3', 'k4'),  # layers are numbered 1,2,3,4...
     Xguess_list: list = (0.1, 2000),
-    calc_sens: bool = False,
+    calc_sens: bool = True,
     calc_errors: bool = False,
     calc_corr: bool = False,
     phase_shift_deg: float = 0.0,
@@ -65,7 +66,7 @@ def run_pipeline(
 
     # 1. Sample Setup
     # typical Example stack: Al adsorption layer (1 nm) / Al (60 nm) / Interface (1 nm) / Substrate (1 mm)
-    lambda_val = [1500.0, 150.0, 0.3, 1.3]  # W/m-K
+    lambda_val = [1500.0, 150.0, 0.1, 2000]  # W/m-K
     C_val = [24.2e6, 2.42e6, 0.1e6, 1.8e6]  # J/m^3-K
     t_val = [1.0e-9, 86e-9, 1.0e-9,  1e-3]  # m
     eta_val = [1.0] * len(lambda_val)
@@ -181,6 +182,9 @@ def run_pipeline(
         print(f"  {p_name} = {val:.4f}")
     print(f"  Residual sum Z = {fit_result.Z_min:.6e}")
 
+    # Update sample and exp_params with fitted values
+    sample, exp_params = tdtr.apply_params_to_sample(fit_result.Xsol, fit_params_list, sample, exp_params)
+
     if save_plots or show_plots:
         fit_plot_name = f"tdtr_fit_result_{file_tag}.png"
         tdtr.plot_fit_result(
@@ -218,10 +222,11 @@ def run_pipeline(
         print(f"Sensitivities calculated in {time.time() - t_sens_start:.3f} s.")
         if save_plots or show_plots:
             sens_plot_name = f"tdtr_sensitivities_{file_tag}.png"
+            plot_keys = list(dict.fromkeys(list(fit_params_list) + ["k2", "k3", "k4", "t2", "r_pump"]))
             tdtr.plot_sensitivities(
                 tdelay=tdelay_fit,
                 sensitivities=sens_dict,
-                params_to_plot=["k2", "k3", "k4", "t2", "r_pump"],
+                params_to_plot=plot_keys,
                 title="TDTR Logarithmic Sensitivities",
                 show=show_plots,
                 save_path=sens_plot_name if save_plots else None,
@@ -288,14 +293,15 @@ def main():
     parser.add_argument("--tmax", type=float, default=None, help="Max delay time for fitting in ps")
     parser.add_argument("--fit-params", nargs="+", default=None, help="Parameters to fit (e.g., k2 k4)")
     parser.add_argument("--Xguess", nargs="+", type=float, default=None, help="Initial guesses for fit parameters")
-    parser.add_argument("--calc-sens", action="store_true", help="Enable ratio sensitivity calculation & plot")
-    parser.add_argument("--calc-errors", action="store_true", help="Enable errorbar / uncertainty estimation")
-    parser.add_argument("--calc-corr", action="store_true", help="Enable 2D parameter correlation scan & plot")
+    parser.add_argument("--calc-sens", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable ratio sensitivity calculation & plot")
+    parser.add_argument("--calc-errors", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable errorbar / uncertainty estimation")
+    parser.add_argument("--calc-corr", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable 2D parameter correlation scan & plot")
     parser.add_argument("--phase-shift-deg", type=float, default=None, help="Manual lock-in phase shift error angle (degrees)")
     parser.add_argument("--subsurface-layer", type=int, default=None, help="1-indexed layer whose top interface receives subsurface heat")
     parser.add_argument("--subsurface-fraction", type=float, default=None, help="Fraction of pump pulse energy deposited at subsurface interface (0.0 to 1.0)")
-    parser.add_argument("--no-autocorrect-phase", action="store_false", dest="autocorrect_phase", help="Disable automatic phase jump correction")
-    parser.add_argument("--no-show-plots", action="store_false", dest="show_plots", help="Disable displaying interactive plot windows")
+    parser.add_argument("--autocorrect-phase", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable automatic phase jump correction")
+    parser.add_argument("--show-plots", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable displaying interactive plot windows")
+    parser.add_argument("--save-plots", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable saving plot images to disk")
 
     args = parser.parse_args()
 
@@ -314,22 +320,26 @@ def main():
         kwargs["fit_params_list"] = args.fit_params
     if args.Xguess is not None:
         kwargs["Xguess_list"] = args.Xguess
+    if args.calc_sens is not None:
+        kwargs["calc_sens"] = args.calc_sens
+    if args.calc_errors is not None:
+        kwargs["calc_errors"] = args.calc_errors
+    if args.calc_corr is not None:
+        kwargs["calc_corr"] = args.calc_corr
     if args.phase_shift_deg is not None:
         kwargs["phase_shift_deg"] = args.phase_shift_deg
     if args.subsurface_layer is not None:
         kwargs["subsurface_layer"] = args.subsurface_layer
     if args.subsurface_fraction is not None:
         kwargs["subsurface_fraction"] = args.subsurface_fraction
-    if not args.show_plots:
-        kwargs["show_plots"] = False
+    if args.autocorrect_phase is not None:
+        kwargs["autocorrect_phase"] = args.autocorrect_phase
+    if args.show_plots is not None:
+        kwargs["show_plots"] = args.show_plots
+    if args.save_plots is not None:
+        kwargs["save_plots"] = args.save_plots
 
-    run_pipeline(
-        calc_sens=args.calc_sens,
-        calc_errors=args.calc_errors,
-        calc_corr=args.calc_corr,
-        autocorrect_phase=args.autocorrect_phase,
-        **kwargs,
-    )
+    run_pipeline(**kwargs)
 
 
 if __name__ == "__main__":
