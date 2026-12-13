@@ -23,6 +23,7 @@ from .fitting import (
     FitResult,
     UncertaintyResult,
     fit_tdtr,
+    apply_params_to_sample,
     compute_uncertainties,
     parameter_correlation_scan,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "FitResult",
     "UncertaintyResult",
     "fit_tdtr",
+    "apply_params_to_sample",
     "compute_uncertainties",
     "parameter_correlation_scan",
     # Plotting
