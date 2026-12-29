@@ -26,12 +26,18 @@ class FitResult:
         ratio_model: Fitted model ratio curve.
         Xsol: Array of optimal fitted values.
         param_names: List of fitted parameter names.
+        confidence_interval: 95% confidence intervals for fitted parameters.
+        perr: Standard errors of fitted parameters.
+        cov: Parameter covariance matrix.
     """
     params: Dict[str, float]
     Z_min: float
     ratio_model: np.ndarray
     Xsol: np.ndarray
     param_names: List[str]
+    confidence_interval: Optional[np.ndarray] = None
+    perr: Optional[np.ndarray] = None
+    cov: Optional[np.ndarray] = None
 
 
 @dataclass
@@ -159,6 +165,7 @@ def fit_tdtr(
     Xguess: Optional[List[float]] = None,
     tol: float = 1e-4,
     method: str = 'least_squares',
+    verbose: bool = True,
 ) -> FitResult:
     """
     Fits specified parameters of the TDTR model to experimental ratio data.
@@ -172,6 +179,7 @@ def fit_tdtr(
         Xguess: Initial parameter guesses. If None, uses current values in sample / exp_params.
         tol: Convergence tolerance for optimization.
         method: Optimization algorithm ('least_squares', 'Nelder-Mead', 'Powell', 'L-BFGS-B').
+        verbose: Whether to print fitted values and confidence intervals to terminal.
 
     Returns:
         FitResult object containing optimal parameter values and model ratio curve.
@@ -229,6 +237,22 @@ def fit_tdtr(
         Xsol = res.x
         Z_min = float(res.fun)
 
+    # Approximate covariance and confidence interval calculation (D-TOPS approach)
+    cov = None
+    confidence_interval = None
+    perr = np.full(len(Xsol), np.nan)
+    if method == 'least_squares' and res.jac is not None and res.jac.size > 0:
+        try:
+            jtj = res.jac.T @ res.jac
+            inv_jtj = np.linalg.inv(jtj)
+            dof = max(len(res.fun) - len(Xsol), 1)
+            s_sq = np.sum(res.fun**2) / dof
+            cov = inv_jtj * s_sq
+            perr = np.sqrt(np.diag(cov))
+            confidence_interval = np.column_stack([Xsol - 1.96 * perr, Xsol + 1.96 * perr])
+        except np.linalg.LinAlgError:
+            pass
+
     fitted_sample, fitted_exp_p = apply_params_to_sample(Xsol, fit_params, sample, exp_params)
     _, ratio_model_opt = tdtr_refl(
         tdelay_data,
@@ -247,12 +271,33 @@ def fit_tdtr(
 
     params_dict = {p: float(val) for p, val in zip(fit_params, Xsol)}
 
+    if verbose:
+        print("\n" + "=" * 65)
+        print(" TDTR Fit Results & 95% Confidence Intervals")
+        print("=" * 65)
+        print(f" Residual Sum of Squares (Z_min): {Z_min:.6e}")
+        print(f"{'Parameter':<10} {'Fitted Value':<14} {'Std Error':<14} {'95% Confidence Interval':<24}")
+        print("-" * 65)
+        for i, p_name in enumerate(fit_params):
+            val = Xsol[i]
+            err = perr[i]
+            if confidence_interval is not None and not np.isnan(err):
+                ci_low, ci_high = confidence_interval[i]
+                pct_err = (1.96 * err / val) * 100.0 if val != 0 else np.nan
+                print(f"{p_name:<10} {val:<14.4e} {err:<14.4e} [{ci_low:.4e}, {ci_high:.4e}] (+/- {pct_err:.2f}%)")
+            else:
+                print(f"{p_name:<10} {val:<14.4e} {'N/A':<14} [N/A, N/A]")
+        print("=" * 65 + "\n")
+
     return FitResult(
         params=params_dict,
         Z_min=Z_min,
         ratio_model=ratio_model_opt,
         Xsol=Xsol,
         param_names=fit_params,
+        confidence_interval=confidence_interval,
+        perr=perr,
+        cov=cov,
     )
 
 
@@ -284,7 +329,7 @@ def compute_uncertainties(
         t_err_perc = [0.05] * Nlayers
 
     # Baseline fit
-    baseline_fit = fit_tdtr(ratio_data, tdelay_data, sample, exp_params, fit_params)
+    baseline_fit = fit_tdtr(ratio_data, tdelay_data, sample, exp_params, fit_params, verbose=False)
     Xsol = baseline_fit.Xsol
 
     CErr = np.zeros((Nlayers, Nfit))
@@ -303,7 +348,7 @@ def compute_uncertainties(
                 sample.t_vec,
                 sample.eta_vec,
             )
-            fit_p = fit_tdtr(ratio_data, tdelay_data, samp_pert, exp_params, fit_params, Xguess=Xsol)
+            fit_p = fit_tdtr(ratio_data, tdelay_data, samp_pert, exp_params, fit_params, Xguess=Xsol, verbose=False)
             CErr[i, :] = np.abs(fit_p.Xsol - Xsol)
 
     # 2. Thermal conductivity uncertainties
@@ -312,7 +357,7 @@ def compute_uncertainties(
             lamb_p = sample.lambda_vec.copy()
             lamb_p[i] *= (1.0 + k_err_perc[i])
             samp_pert = Sample.from_arrays(lamb_p, sample.C_vec, sample.t_vec, sample.eta_vec)
-            fit_p = fit_tdtr(ratio_data, tdelay_data, samp_pert, exp_params, fit_params, Xguess=Xsol)
+            fit_p = fit_tdtr(ratio_data, tdelay_data, samp_pert, exp_params, fit_params, Xguess=Xsol, verbose=False)
             lambdaErr[i, :] = np.abs(fit_p.Xsol - Xsol)
 
     # 3. Layer thickness uncertainties
@@ -321,7 +366,7 @@ def compute_uncertainties(
             t_p = sample.t_vec.copy()
             t_p[i] *= (1.0 + t_err_perc[i])
             samp_pert = Sample.from_arrays(sample.lambda_vec, sample.C_vec, t_p, sample.eta_vec)
-            fit_p = fit_tdtr(ratio_data, tdelay_data, samp_pert, exp_params, fit_params, Xguess=Xsol)
+            fit_p = fit_tdtr(ratio_data, tdelay_data, samp_pert, exp_params, fit_params, Xguess=Xsol, verbose=False)
             tErr[i, :] = np.abs(fit_p.Xsol - Xsol)
 
     # 4. Spot size uncertainties
@@ -335,7 +380,7 @@ def compute_uncertainties(
             TCR=exp_params.TCR,
             nnodes=exp_params.nnodes,
         )
-        fit_p = fit_tdtr(ratio_data, tdelay_data, sample, exp_probe_pert, fit_params, Xguess=Xsol)
+        fit_p = fit_tdtr(ratio_data, tdelay_data, sample, exp_probe_pert, fit_params, Xguess=Xsol, verbose=False)
         r_probeErr[0, :] = np.abs(fit_p.Xsol - Xsol)
 
         exp_pump_pert = ExperimentParams(
@@ -347,7 +392,7 @@ def compute_uncertainties(
             TCR=exp_params.TCR,
             nnodes=exp_params.nnodes,
         )
-        fit_p = fit_tdtr(ratio_data, tdelay_data, sample, exp_pump_pert, fit_params, Xguess=Xsol)
+        fit_p = fit_tdtr(ratio_data, tdelay_data, sample, exp_pump_pert, fit_params, Xguess=Xsol, verbose=False)
         r_pumpErr[0, :] = np.abs(fit_p.Xsol - Xsol)
 
     # 5. Phase error
@@ -355,7 +400,7 @@ def compute_uncertainties(
         radphase = np.radians(degphase_err)
         Vtemp = (Vin_data + 1j * Vout_data) * np.exp(1j * radphase)
         ratio_shifted = -np.real(Vtemp) / np.imag(Vtemp)
-        fit_p = fit_tdtr(ratio_shifted, tdelay_data, sample, exp_params, fit_params, Xguess=Xsol)
+        fit_p = fit_tdtr(ratio_shifted, tdelay_data, sample, exp_params, fit_params, Xguess=Xsol, verbose=False)
         phaseErr[0, :] = np.abs(fit_p.Xsol - Xsol)
 
     err_components = np.vstack([CErr, lambdaErr, tErr, r_probeErr, r_pumpErr, phaseErr])
@@ -398,7 +443,7 @@ def parameter_correlation_scan(
         raise ValueError("scan_param and refit_param must be in fit_params.")
 
     # 1. Baseline 2-parameter fit
-    baseline_fit = fit_tdtr(ratio_data, tdelay_data, sample, exp_params, fit_params)
+    baseline_fit = fit_tdtr(ratio_data, tdelay_data, sample, exp_params, fit_params, verbose=False)
     scan_fit = baseline_fit.params[scan_param]
     refit_fit = baseline_fit.params[refit_param]
 
@@ -419,6 +464,7 @@ def parameter_correlation_scan(
             exp_fixed,
             [refit_param],
             Xguess=[refit_fit],
+            verbose=False,
         )
         refit_values[i] = fit_sub.params[refit_param]
         Z_scan[i] = fit_sub.Z_min

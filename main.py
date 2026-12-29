@@ -26,7 +26,7 @@ def run_pipeline(
     time_max_ps: float = 4000.0,
     fit_params_list: list = ('k3', 'k4'),  # layers are numbered 1,2,3,4...
     Xguess_list: list = (0.1, 2000),
-    calc_sens: bool = True,
+    calc_sens: bool = False,
     calc_errors: bool = False,
     calc_corr: bool = False,
     phase_shift_deg: float = 0.0,
@@ -164,8 +164,13 @@ def run_pipeline(
     )
     print(f"Fit completed in {time.time() - t_fit_start:.3f} s.")
     print("Fit Results:")
-    for p_name, val in fit_result.params.items():
-        print(f"  {p_name} = {val:.4f}")
+    for i, (p_name, val) in enumerate(fit_result.params.items()):
+        if fit_result.confidence_interval is not None and not np.isnan(fit_result.perr[i]):
+            ci_low, ci_high = fit_result.confidence_interval[i]
+            err = fit_result.perr[i]
+            print(f"  {p_name} = {val:.4e} +/- {1.96 * err:.4e} (95% CI: [{ci_low:.4e}, {ci_high:.4e}])")
+        else:
+            print(f"  {p_name} = {val:.4f}")
     print(f"  Residual sum Z = {fit_result.Z_min:.6e}")
 
     # Update sample and exp_params with fitted values
